@@ -74,7 +74,7 @@ const PROVIDER_METADATA: Record<ProviderKind, ProviderMetadata> = {
     },
     mistral: {
         label: 'Mistral',
-        quotaWindows: ['weekly', 'monthly'],
+        quotaWindows: ['five-hour', 'weekly', 'monthly'],
         localHistorySupported: false,
         apps: ['vibe', 'opencode'],
         measure: 'limits',

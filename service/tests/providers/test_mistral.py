@@ -1,7 +1,9 @@
+import asyncio
 import json
 import os
 from datetime import datetime
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -10,7 +12,7 @@ from tokengrill.core.config import new_provider, normalize_provider
 from tokengrill.core.errors import ServiceError
 from tokengrill.core.paths import provider_paths
 from tokengrill.core.topbar import limit_key, shown_limits
-from tokengrill.core.types import ProviderSnapshot, empty_snapshot
+from tokengrill.core.types import AccountApp, ProviderSnapshot, empty_snapshot
 from tokengrill.net.http import USER_AGENT, HttpClient
 from tokengrill.providers.base import CollectorContext
 from tokengrill.providers.credential_state import credential_state
@@ -99,6 +101,49 @@ async def test_each_account_reads_its_own_file_and_rereads_replaced_keys(
     assert error.value.message_id == "mistral.key-missing"
 
 
+async def test_vibe_follows_a_key_moved_from_dotenv_to_keyring(tmp_path: Path, mistral_keyring: AsyncMock) -> None:
+    mistral_keyring.return_value = "keyring-key"
+    instance = new_provider("mistral", "vibe", str(tmp_path))
+    path = tmp_path / ".env"
+    path.write_text("MISTRAL_API_KEY=file-key")
+    assert await load_mistral_key(instance) == "file-key"
+    mistral_keyring.assert_not_awaited()
+    path.write_text("OTHER_SETTING=kept")
+    assert await load_mistral_key(instance) == "keyring-key"
+    mistral_keyring.assert_awaited_once_with(
+        "org.freedesktop.Secret.Generic",
+        {"service": "ai.mistral.vibe", "username": "MISTRAL_API_KEY"},
+        "mistral.keyring-unavailable",
+    )
+    assert path.read_text() == "OTHER_SETTING=kept"
+    path.unlink()
+    assert await load_mistral_key(instance) == "keyring-key"
+    assert await credential_state(instance) == "authenticated"
+    mistral_keyring.return_value = "replacement-key"
+    assert await load_mistral_key(instance) == "replacement-key"
+    assert not path.exists()
+
+
+async def test_unavailable_vibe_keyring_is_not_a_missing_sign_in(tmp_path: Path, mistral_keyring: AsyncMock) -> None:
+    mistral_keyring.side_effect = ServiceError("dependency", "mistral.keyring-unavailable")
+    instance = new_provider("mistral", "vibe", str(tmp_path))
+    with pytest.raises(ServiceError) as error:
+        await load_mistral_key(instance)
+    assert error.value.message_id == "mistral.keyring-unavailable"
+    assert await credential_state(instance) == "keyring-unavailable"
+
+
+async def test_unreadable_vibe_file_does_not_silently_switch_to_another_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mistral_keyring: AsyncMock
+) -> None:
+    read = AsyncMock(side_effect=ServiceError("permission", "config.not-allowed", path="test.env"))
+    monkeypatch.setattr("tokengrill.providers.mistral.auth.read_credential_text", read)
+    with pytest.raises(ServiceError) as error:
+        await load_mistral_key(new_provider("mistral", "vibe", str(tmp_path)))
+    assert error.value.code == "permission"
+    mistral_keyring.assert_not_awaited()
+
+
 async def test_opencode_mistral_keys_are_discovered_and_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
@@ -164,6 +209,33 @@ def test_live_shape_keeps_vibe_and_api_limits_separate_with_reported_periods() -
     assert shown_limits(instance, windows) == [windows[0]]
 
 
+@pytest.mark.parametrize("reset", [None, "2026-12-28T15:00:00Z"])
+def test_five_hour_window_has_its_own_selection_and_reported_duration(reset: str | None) -> None:
+    # The billing API documents 5h alongside week; these values are synthetic.
+    payload = {
+        "vibe_budget": {
+            "included": True,
+            "usage_percentage": 25,
+            "reset_at": MONTH_RESET,
+            "windows": [
+                {"name": "week", "usage_percentage": 60, "resets_at": WEEK_RESET},
+                {"name": "5h", "usage_percentage": 80, "resets_at": reset},
+            ],
+        }
+    }
+    windows = normalize_mistral_usage(payload)
+    assert [(w["id"], w["canonicalWindow"], w["durationSeconds"]) for w in windows] == [
+        ("mistral-vibe-5h", "five-hour", 5 * 3600),
+        ("mistral-vibe-week", "weekly", 7 * 86400),
+        ("mistral-vibe-month", "monthly", 31 * 86400),
+    ]
+    assert windows[0]["percent"] == 0.8
+    assert windows[0]["resetAt"] == (int(datetime.fromisoformat(reset).timestamp() * 1000) if reset else None)
+    assert [limit_key(w) for w in windows] == ["five-hour", "weekly", "monthly"]
+    instance = new_provider("mistral", "vibe", "~/.vibe")
+    assert shown_limits(instance, windows) == [windows[0]]
+
+
 def test_legacy_monthly_budget_and_included_without_deprecated_amount() -> None:
     legacy = {"usage_percentage": 35, "initial_budget": 100, "reset_at": "2028-03-01T00:00:00Z"}
     windows = normalize_mistral_usage({"vibe_budget": legacy})
@@ -219,8 +291,9 @@ async def collect(
     transport: httpx.MockTransport | None,
     start: ProviderSnapshot | None = None,
     live: bool = True,
+    app: AccountApp = "vibe",
 ) -> ProviderSnapshot:
-    instance = new_provider("mistral", "vibe", str(home))
+    instance = new_provider("mistral", app, str(home))
     instance["liveUsageEnabled"] = live
     async with HttpClient(transport=transport) as http:
         ctx = CollectorContext(
@@ -233,15 +306,22 @@ async def collect(
         return await MistralCollector().collect(instance, start or empty_snapshot(instance["id"]), ctx)
 
 
-async def test_collection_uses_only_billing_routes_and_x_api_key(tmp_path: Path) -> None:
+@pytest.mark.parametrize("app", ["vibe", "opencode"])
+async def test_collection_uses_only_billing_routes_and_x_api_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, app: AccountApp, mistral_keyring: AsyncMock
+) -> None:
     assert isinstance(create_collectors()["mistral"], MistralCollector)
-    (tmp_path / ".env").write_text("MISTRAL_API_KEY=sample-key")
+    (tmp_path / ".env").write_text("MISTRAL_API_KEY=vibe-key")
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    auth = tmp_path / "opencode" / "auth.json"
+    auth.parent.mkdir()
+    auth.write_text(json.dumps({"mistral": {"type": "api", "key": "opencode-key"}}))
     paths: list[str] = []
 
     def respond(request: httpx.Request) -> httpx.Response:
         assert request.method == "GET"
         assert request.url.host == "api.mistral.ai"
-        assert request.headers["x-api-key"] == "sample-key"
+        assert request.headers["x-api-key"] == f"{app}-key"
         assert request.headers["user-agent"] == USER_AGENT
         assert "authorization" not in request.headers
         paths.append(request.url.path)
@@ -250,12 +330,55 @@ async def test_collection_uses_only_billing_routes_and_x_api_key(tmp_path: Path)
         assert request.url.path == "/v1/billing/subscription"
         return httpx.Response(200, json={"plan_name": "Test plan"})
 
-    snapshot = await collect(tmp_path, tmp_path, httpx.MockTransport(respond))
+    snapshot = await collect(tmp_path, tmp_path, httpx.MockTransport(respond), app=app)
     assert snapshot["state"] == "ready"
     assert snapshot["plan"] == "Test plan"
     assert len(snapshot["windows"]) == 3
     assert paths == ["/v1/billing/budget", "/v1/billing/subscription"]
-    assert "sample-key" not in json.dumps(snapshot)
+    assert f"{app}-key" not in json.dumps(snapshot)
+    mistral_keyring.assert_not_awaited()
+
+
+@pytest.mark.parametrize("status", [401, 403, 429, 500, 503, 200, "timeout", "network"])
+@pytest.mark.parametrize("previous", [False, True])
+async def test_subscription_failure_keeps_fresh_limits(tmp_path: Path, status: int | str, previous: bool) -> None:
+    (tmp_path / ".env").write_text("MISTRAL_API_KEY=sample-key")
+    start = empty_snapshot("saved-account")
+    if previous:
+        start.update(state="stale", lastUpdated=123, quotaFetchedAt=123, plan="Old plan")
+        start["errorInfo"] = ServiceError("http", "net.http-status-short", status="503").info()
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/billing/budget":
+            return httpx.Response(200, json=budget())
+        if status == "timeout":
+            raise httpx.ReadTimeout("subscription timeout", request=request)
+        if status == "network":
+            raise httpx.ConnectError("subscription unavailable", request=request)
+        assert isinstance(status, int)
+        # A malformed response is optional too, not only an HTTP failure.
+        return httpx.Response(status, content=b"not JSON")
+
+    snapshot = await collect(tmp_path, tmp_path, httpx.MockTransport(respond), start)
+    assert snapshot["state"] == "ready"
+    assert snapshot["windows"] == normalize_mistral_usage(budget())
+    assert snapshot["plan"] is None
+    assert snapshot["errorInfo"] is None
+    assert snapshot["quotaFetchedAt"] > 123
+    assert snapshot["lastUpdated"] > 123
+
+
+@pytest.mark.parametrize("error", [asyncio.CancelledError(), RuntimeError("bug")])
+async def test_optional_plan_does_not_swallow_cancellation_or_bugs(tmp_path: Path, error: BaseException) -> None:
+    (tmp_path / ".env").write_text("MISTRAL_API_KEY=sample-key")
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/billing/budget":
+            return httpx.Response(200, json=budget())
+        raise error
+
+    with pytest.raises(type(error)):
+        await collect(tmp_path, tmp_path, httpx.MockTransport(respond))
 
 
 @pytest.mark.parametrize(
@@ -294,9 +417,9 @@ async def test_live_mistral_usage(tmp_path: Path) -> None:
     if not home:
         pytest.skip("set TOKENGRILL_LIVE_VIBE_HOME to test a real Vibe API key")
     credential_file = Path(home) / ".env"
-    before = credential_file.stat().st_mtime_ns
+    before = credential_file.stat().st_mtime_ns if credential_file.exists() else None
     snapshot = await collect(Path(home), tmp_path, None)
     assert snapshot["state"] == "ready", "Live Mistral collection failed"
     assert len(snapshot["windows"]) > 0, "No Mistral allowances returned"
-    assert isinstance(snapshot["plan"], str), "No Mistral plan returned"
-    assert credential_file.stat().st_mtime_ns == before
+    after = credential_file.stat().st_mtime_ns if credential_file.exists() else None
+    assert after == before

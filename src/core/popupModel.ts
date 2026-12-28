@@ -211,7 +211,7 @@ function withSignInHint(tr: Translator, {kind, app}: HintInstance, signIn: SignI
     case 'cursor':
         return formatText(_('%s Open Cursor and sign in again, or run %s and add the Cursor CLI account.'), message, loginCommand('cursor-agent'));
     case 'mistral':
-        return formatText(_('%s Configure a Mistral API key in the .env file of this Vibe home folder.'), message);
+        return formatText(_('%s Configure an API key in Vibe setup or in the .env file of this Vibe home folder.'), message);
     default:
         return message;
     }

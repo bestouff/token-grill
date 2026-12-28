@@ -7,6 +7,12 @@ from tokengrill.core.limits import MAX_LISTED
 from tokengrill.core.types import CanonicalQuotaWindow, UsageWindow
 from tokengrill.providers.windows import month_before, named_length, window_seconds
 
+_PERIODS: dict[str, tuple[CanonicalQuotaWindow, str]] = {
+    "5h": ("five-hour", "Five-hour"),
+    "week": ("weekly", "Weekly"),
+    "month": ("monthly", "Monthly"),
+}
+
 
 def _included(budget: dict[str, Any]) -> bool:
     included = budget.get("included")
@@ -18,18 +24,15 @@ def _included(budget: dict[str, Any]) -> bool:
 
 def _window(pool: str, name: str, percent: object, reset: object) -> UsageWindow | None:
     ratio = to_number(percent)
-    if ratio is None or name not in ("week", "month"):
+    if ratio is None or name not in _PERIODS:
         return None
+    canonical, period = _PERIODS[name]
     reset_at = to_epoch_ms(reset)
-    seconds = named_length("weekly") if name == "week" else window_seconds(month_before(reset_at))
-    canonical: CanonicalQuotaWindow = "other"
-    if pool == "vibe":
-        canonical = "weekly" if name == "week" else "monthly"
+    seconds = window_seconds(month_before(reset_at)) if name == "month" else named_length(canonical)
     label = "Vibe Code" if pool == "vibe" else "API"
-    period = "Weekly" if name == "week" else "Monthly"
     return {
         "id": f"mistral-{pool}-{name}",
-        "canonicalWindow": canonical,
+        "canonicalWindow": canonical if pool == "vibe" else "other",
         "label": f"{label} - {period}",
         "used": None,
         "limit": None,
@@ -63,5 +66,5 @@ def normalize_mistral_usage(payload: object) -> list[UsageWindow]:
             monthly = _window(pool, "month", budget.get("usage_percentage"), budget.get("reset_at"))
             if monthly is not None:
                 periods["month"] = monthly
-        windows.extend(periods[name] for name in ("week", "month") if name in periods)
+        windows.extend(periods[name] for name in _PERIODS if name in periods)
     return windows

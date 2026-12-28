@@ -117,20 +117,24 @@ file and sessions folder.
 | Cursor | `<home>/User/globalStorage/state.vscdb` (default `$XDG_CONFIG_HOME/Cursor`), the `cursorAuth/accessToken` and `cursorAuth/cachedEmail` rows, read-only as for Kiro |
 | Cursor CLI | `~/.config/cursor/auth.json` |
 | DeepSeek | The `env` of the Claude Code `settings.json`, or a pasted key in the Token Grill keyring item |
-| Mistral Vibe | `MISTRAL_API_KEY` in `<home>/.env` (default `~/.vibe`); discovery also checks `VIBE_HOME` when set in the service environment |
+| Mistral Vibe | `MISTRAL_API_KEY` in `<home>/.env` (default `~/.vibe`), then the generic keyring item with `service=ai.mistral.vibe`, `username=MISTRAL_API_KEY`; discovery also checks `VIBE_HOME` |
 
 Mistral accounts use the API key saved by Vibe or the `mistral` API key in
 OpenCode. The service reads literal dotenv values, including quoted values;
 it does not execute the file, expand variables, or use an environment API key
-in place of an account's file. Use **Another Home Folder** for other Vibe
-homes. Vibe platform sign-ins stored in the keyring are not supported.
+in place of an account's file. If the file is absent or has no literal key,
+the service reads Vibe's API-key item from the OS keyring without unlocking
+it. This item is shared across Vibe homes; a home's file takes precedence.
+Use **Another Home Folder** for other Vibe homes. Vibe's browser sign-in,
+now its default sign-in method, is not supported; use Vibe's API-key setup.
 
 The public Mistral endpoints `/v1/billing/budget` and
 `/v1/billing/subscription` receive the key in `x-api-key`. They supply the
-plan name, monthly API and Vibe allowances, and weekly Vibe limits when
+plan name, monthly API and Vibe allowances, and five-hour and weekly Vibe limits when
 reported. Percentages are the reported usage, not prepaid credits or local
 token totals. A key without billing usage permission receives a permission
-error; the last successful reading stays visible as stale.
+error; the last successful reading stays visible as stale. A failed
+subscription lookup leaves fresh usage visible without a plan name.
 
 A Cursor database without its `-wal` and `-shm` files is read from a private
 copy in `$XDG_RUNTIME_DIR/token-grill/`, removed at once, because SQLite would

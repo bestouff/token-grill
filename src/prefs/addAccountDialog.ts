@@ -33,7 +33,7 @@ const KEY_DRAFT: AccountDraft = {kind: 'deepseek', app: 'keyring', accountHome: 
 
 function emptyHint(app: AccountApp): string {
     if (app === 'vibe')
-        return _('Configure a Mistral API key in the .env file of your Vibe home folder, then try again');
+        return _('Configure an API key in Vibe setup or in the .env file of your Vibe home folder, then try again');
     if (hasLoginCommand(app))
         return formatText(_('Sign in with %s, then try again'), loginCommand(app));
     return _('Sign in with the app, then try again');

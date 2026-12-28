@@ -85,9 +85,11 @@ Folder**. Each home folder is a different account.
 | Cursor         | Cursor, Cursor CLI                                      |
 | Mistral        | Vibe, OpenCode                                          |
 
-Mistral support reads `MISTRAL_API_KEY` from Vibe's `~/.vibe/.env` or the
-Mistral API key in OpenCode. It shows the separate Vibe and API allowances;
-Vibe sign-ins stored only in the keyring are not supported yet.
+Mistral support reads `MISTRAL_API_KEY` from Vibe's `~/.vibe/.env`, then
+Vibe's API-key item in an unlocked OS keyring, or the Mistral API key in
+OpenCode. It shows the separate Vibe and API allowances, including five-hour
+and weekly Vibe limits when reported. Vibe's browser sign-in, now its default
+sign-in method, is not supported; use Vibe's API-key setup instead.
 
 ## Sign-ins
 

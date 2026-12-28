@@ -12,6 +12,8 @@ from tokengrill.core.errors import ServiceError
 # D-Bus activation waits about 25 seconds, which would stall every refresh.
 LOOKUP_TIMEOUT_SECONDS = 3
 
+GENERIC_SCHEMA = "org.freedesktop.Secret.Generic"
+
 # Token Grill's own items: an API key the user pasted, keyed by account id.
 TOKEN_GRILL_KEY_SCHEMA = "org.gnome.shell.extensions.tokengrill.ApiKey"
 API_KEY_LABEL = "Token Grill: DeepSeek API key"

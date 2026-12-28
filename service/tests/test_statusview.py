@@ -88,6 +88,12 @@ def test_render_status_matches_golden() -> None:
     assert golden.isascii()
 
 
+def test_mistral_service_name_is_capitalized() -> None:
+    state = _state()
+    state["accounts"] = [new_provider("mistral", "vibe", "~/.vibe")]
+    assert render_status(state, NOW).startswith("Mistral - Mistral\n")
+
+
 def test_error_text_formats_params_and_falls_back() -> None:
     path: ErrorInfo = {"code": "auth-missing", "messageId": "config.no-credentials", "params": {}, "recovery": "none"}
     assert error_text(path) == "No credentials were found at {path}."

@@ -19,6 +19,7 @@ _SERVICE_LABELS: Final[dict[ProviderKind, str]] = {
     "deepseek": "DeepSeek",
     "kimi": "Kimi Code",
     "cursor": "Cursor",
+    "mistral": "Mistral",
 }
 _PLACEHOLDER: Final = re.compile(r"\{(\w+)\}")
 

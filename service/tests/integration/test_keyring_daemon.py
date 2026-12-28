@@ -9,8 +9,12 @@ from pathlib import Path
 import pytest
 import secretstorage
 
+from tokengrill.core.config import new_provider
 from tokengrill.core.errors import ServiceError
 from tokengrill.providers import keyring
+from tokengrill.providers.credential_state import credential_state
+from tokengrill.providers.discovery import find_candidates
+from tokengrill.providers.mistral.auth import load_mistral_key
 
 pytestmark = pytest.mark.integration
 
@@ -117,6 +121,49 @@ def test_lookup_never_calls_unlock(private_keyring: subprocess.Popen[str], bus_a
     assert output.count("member=Unlock") == 0
     assert output.count("member=Prompt") == 0
     assert "synthetic-secret" not in output
+
+
+@pytest.mark.parametrize("locked", [False, True])
+async def test_vibe_keyring_discovery_is_read_only(
+    private_keyring: subprocess.Popen[str],
+    bus_address: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    locked: bool,
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.delenv("VIBE_HOME", raising=False)
+    connection = secretstorage.dbus_init()
+    try:
+        collection = secretstorage.Collection(connection, LOGIN)
+        attributes = {"xdg:schema": SCHEMA, "service": "ai.mistral.vibe", "username": "MISTRAL_API_KEY"}
+        collection.create_item("Vibe synthetic API key", attributes, b"synthetic-key")
+        if locked:
+            collection.lock()
+    finally:
+        connection.close()
+
+    watcher = monitor(bus_address)
+    instance = new_provider("mistral", "vibe", str(tmp_path / ".vibe"))
+    try:
+        if locked:
+            assert await credential_state(instance) == "keyring-unavailable"
+            assert await find_candidates("vibe", []) == []
+        else:
+            assert await load_mistral_key(instance) == "synthetic-key"
+            assert await credential_state(instance) == "authenticated"
+            found = await find_candidates("vibe", [])
+            assert [(item["kind"], item["status"]) for item in found] == [("mistral", "ready")]
+            assert (await find_candidates("vibe", [instance]))[0]["status"] == "already-added"
+        await asyncio.sleep(0.5)
+    finally:
+        watcher.terminate()
+        output, _ = watcher.communicate(timeout=WAIT)
+    assert "member=SearchItems" in output
+    for method in ("Unlock", "Prompt", "CreateItem", "Delete", "SetSecret"):
+        assert f"member={method}" not in output
+    assert not (tmp_path / ".vibe").exists()
 
 
 def test_purge_removes_only_token_grill_key_items(private_keyring: subprocess.Popen[str]) -> None:

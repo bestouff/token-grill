@@ -5,12 +5,10 @@ from tokengrill.core.paths import provider_paths
 from tokengrill.core.types import ProviderInstance
 from tokengrill.providers.copilot.gh_hosts import parse_gh_hosts
 from tokengrill.providers.credentials import read_credential_text
-from tokengrill.providers.keyring import lookup_secret
+from tokengrill.providers.keyring import GENERIC_SCHEMA, lookup_secret
 from tokengrill.providers.opencode.auth_file import read_open_code_entries
 from tokengrill.providers.opencode.entries import open_code_github_token
 
-# Both CLIs store their token as a generic secret, keyed by service (gh adds the user).
-GENERIC_SCHEMA = "org.freedesktop.Secret.Generic"
 KEYRING_UNAVAILABLE = "copilot.keyring-unavailable"
 
 

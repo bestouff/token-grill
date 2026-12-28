@@ -70,6 +70,7 @@ MESSAGES: dict[str, str] = {
     "kimi.auth-missing": "Kimi Code is not signed in.",
     "kimi.auth-expired": "The Kimi Code sign-in has expired.",
     "mistral.key-missing": "Vibe has no readable Mistral API key.",
+    "mistral.keyring-unavailable": "The keyring could not be read for the Vibe API key.",
     "mistral.opencode-key-missing": "OpenCode has no Mistral API key.",
     "mistral.usage-forbidden": "This Mistral key is not allowed to read billing usage.",
     "kiro.auth-missing": "kiro-cli is not signed in.",

@@ -49,6 +49,7 @@ const MESSAGES: Readonly<Record<string, ServiceMessage>> = {
     'kimi.auth-missing': {text: ({_}) => _('Kimi Code is not signed in.')},
     'kimi.auth-expired': {text: ({_}) => _('The Kimi Code sign-in has expired.')},
     'mistral.key-missing': {text: ({_}) => _('Vibe has no readable Mistral API key.')},
+    'mistral.keyring-unavailable': {text: ({_}) => _('The keyring could not be read for the Vibe API key.')},
     'mistral.opencode-key-missing': {text: ({_}) => _('OpenCode has no Mistral API key.')},
     'mistral.usage-forbidden': {text: ({_}) => _('This Mistral key is not allowed to read billing usage.')},
     'kiro.auth-missing': {text: ({_}) => _('kiro-cli is not signed in.')},

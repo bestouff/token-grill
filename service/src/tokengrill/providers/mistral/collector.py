@@ -30,6 +30,10 @@ class MistralCollector:
         windows = normalize_mistral_usage(budget)
         if not windows:
             raise ServiceError("response-shape", "net.no-usage")
-        subscription = await ctx.http.request_json("GET", f"{_BILLING_URL}/subscription", headers)
+        try:
+            subscription = await ctx.http.request_json("GET", f"{_BILLING_URL}/subscription", headers)
+        except ServiceError:
+            # The plan is optional; a failed lookup must not discard a fresh budget.
+            return {"windows": windows, "plan": None}
         plan = string_at(subscription, "plan_name") if is_record(subscription) else None
         return {"windows": windows, "plan": plan}
